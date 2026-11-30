@@ -26,16 +26,23 @@ const cafeDateKey = (date) => {
   const values = Object.fromEntries(parts.filter((part) => part.type !== 'literal').map(({ type, value }) => [type, value]));
   return `${values.year}-${values.month}-${values.day}`;
 };
-const initialSession = {
-  token: null,
-  user: { name: 'Cafe Admin', designation: 'Administrator' }
+const readInitialSession = () => {
+  const token = sessionStorage.getItem('abg_token');
+  if (!token) return { token: null, user: null };
+  try {
+    const user = JSON.parse(sessionStorage.getItem('abg_user') || 'null');
+    if (user && typeof user.name === 'string') return { token, user };
+  } catch {
+    sessionStorage.removeItem('abg_token');
+    sessionStorage.removeItem('abg_user');
+    return { token: null, user: null };
+  }
+  sessionStorage.removeItem('abg_token');
+  sessionStorage.removeItem('abg_user');
+  return { token: null, user: null };
 };
 function App() {
-  const [session, setSession] = useState(initialSession);
-  useEffect(() => {
-    ['abg_token', 'abg_user'].forEach((key) => localStorage.removeItem(key));
-    ['abg_token', 'abg_user'].forEach((key) => sessionStorage.removeItem(key));
-  }, []);
+  const [session, setSession] = useState(readInitialSession);
   const updateUser = (user) => {
     setSession((current) => ({ ...current, user }));
     sessionStorage.setItem('abg_user', JSON.stringify(user));
@@ -52,10 +59,10 @@ function App() {
     setSession({ token: null, user: null });
   };
   return <BrowserRouter><Routes>
-    <Route path="/" element={<WelcomePage />} />
-    <Route path="/login" element={<Navigate to="/" replace />} />
-    <Route path="/register" element={<Navigate to="/" replace />} />
-    <Route element={<AppShell session={session} onSignOut={signOut} onUserUpdate={updateUser} />}>
+    <Route path="/" element={<WelcomePage signedIn={Boolean(session.token)} />} />
+    <Route path="/login" element={session.token ? <Navigate to="/overview" replace /> : <AuthPage onSignIn={signIn} />} />
+    <Route path="/register" element={session.token ? <Navigate to="/overview" replace /> : <AuthPage register onSignIn={signIn} />} />
+    <Route element={session.token ? <AppShell session={session} onSignOut={signOut} onUserUpdate={updateUser} /> : <Navigate to="/login" replace />}>
       <Route path="overview" element={<Dashboard token={session.token} />} />
       <Route path="billing" element={<Billing token={session.token} />} />
       <Route path="menu" element={<MenuManagement token={session.token} />} />
@@ -69,7 +76,7 @@ function App() {
   </Routes></BrowserRouter>;
 }
 
-function WelcomePage() {
+function WelcomePage({ signedIn }) {
   const navigate = useNavigate();
   return <main className="welcome-page">
     <div className="welcome-page-glow welcome-page-glow-one" />
@@ -79,7 +86,7 @@ function WelcomePage() {
       <p className="welcome-eyebrow">CAFE MANAGEMENT SYSTEM</p>
       <h1>WELCOME TO<br /><span>AMBATGOD CAFE</span></h1>
       <p className="welcome-message">Fresh orders, happy customers and a perfectly managed cafe.</p>
-      <button className="welcome-enter" type="button" onClick={() => navigate('/overview')}>
+      <button className="welcome-enter" type="button" onClick={() => navigate(signedIn ? '/overview' : '/login')}>
         Get Started <ArrowRight size={18} />
       </button>
     </section>
@@ -111,7 +118,7 @@ function AuthPage({ register = false, onSignIn }) {
       } else {
         const data = await api('/auth/login', { method: 'POST', body: JSON.stringify({ identifier: form.identifier, password: form.password }) });
         onSignIn(data);
-        navigate('/', { replace: true });
+        navigate('/overview', { replace: true });
       }
     } catch (requestError) { setError(requestError.message); }
     finally { setBusy(false); }
@@ -239,7 +246,7 @@ function AppShell({ session, onSignOut, onUserUpdate }) {
       <nav className="side-nav">
         {navigation.map((group) => <div className="nav-group" key={group.section}><div className="sidebar-label">{group.section}</div>{group.links.map(([to, label, Icon]) => <NavLink key={to} to={to} end={to === '/overview'} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'nav-active' : ''}`}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{label === 'New order' && <span className="nav-shortcut">⌘ N</span>}</NavLink>)}</div>)}
       </nav>
-      <div className="sidebar-bottom"><div className="sidebar-profile"><span className="avatar">{initials(session.user?.name)}</span><div><strong>{session.user?.name || 'Cafe Admin'}</strong>
+      <div className="sidebar-bottom"><button className="nav-link logout-link" type="button" onClick={onSignOut}><LogOut size={16} /><span>Sign out</span></button><div className="sidebar-profile"><span className="avatar">{initials(session.user?.name)}</span><div><strong>{session.user?.name || 'Cafe Admin'}</strong>
         {designationEditing ? <form className="designation-editor" onSubmit={saveDesignation}><div className="designation-editor-row"><input aria-label="Administrator label" maxLength={40} value={designationDraft} onChange={(event) => setDesignationDraft(event.target.value)} autoFocus /><button type="submit" aria-label="Save designation" disabled={designationBusy}><Check size={13} /></button><button type="button" aria-label="Cancel designation edit" onClick={() => { setDesignationDraft(session.user?.designation || 'Administrator'); setDesignationEditing(false); setDesignationError(''); }}><X size={13} /></button></div>{designationError && <small className="sidebar-inline-error" role="alert">{designationError}</small>}</form> : <button className="sidebar-role-trigger" type="button" onClick={() => { setDesignationDraft(session.user?.designation || 'Administrator'); setDesignationEditing(true); setDesignationError(''); }}><small>{session.user?.designation || 'Administrator'}</small><Pencil size={11} /></button>}
       </div></div></div>
     </aside>

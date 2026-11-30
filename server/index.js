@@ -13,7 +13,7 @@ import { menuItemsFromPosters } from './menuData.js';
 
 const app = express();
 const port = process.env.PORT || 5000;
-const jwtSecret = process.env.JWT_SECRET;
+const jwtSecret = process.env.JWT_SECRET?.trim();
 const cafeTimeZone = 'Asia/Kolkata';
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadDir = path.join(dirname, 'uploads');
@@ -63,16 +63,18 @@ const parseCafeDay = (value) => {
   return Number.isNaN(date.getTime()) ? null : cafeDayStart(date);
 };
 const requireAuth = (req, res, next) => {
-  req.user = null;
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-  if (token && jwtSecret) {
-    try {
-      req.user = jwt.verify(token, jwtSecret);
-    } catch {
-      req.user = null;
+  const token = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token || !jwtSecret) return res.status(401).json({ message: 'Please sign in again to continue.' });
+  try {
+    const user = jwt.verify(token, jwtSecret);
+    if (!user || typeof user !== 'object' || typeof user.id !== 'string') {
+      return res.status(401).json({ message: 'Please sign in again to continue.' });
     }
+    req.user = user;
+    return next();
+  } catch {
+    return res.status(401).json({ message: 'Please sign in again to continue.' });
   }
-  return next();
 };
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected' }));
@@ -133,9 +135,7 @@ app.get('/api/auth/login-history', requireAuth, asyncRoute(async (_req, res) => 
 }));
 
 app.get('/api/auth/me', requireAuth, asyncRoute(async (req, res) => {
-  const user = req.user?.id
-    ? await User.findById(req.user.id).select('-password')
-    : await User.findOne().select('-password');
+  const user = await User.findById(req.user.id).select('-password');
   if (!user) return res.status(404).json({ message: 'Account not found.' });
   return res.json(user);
 }));
@@ -147,7 +147,7 @@ app.put('/api/auth/me', requireAuth, asyncRoute(async (req, res) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ message: 'Enter a valid email address.' });
   if (!/^[+()\d\s-]{7,20}$/.test(phone.trim())) return res.status(400).json({ message: 'Enter a valid phone number.' });
   if (!/^[a-zA-Z0-9._-]{3,30}$/.test(username.trim())) return res.status(400).json({ message: 'Username must be 3–30 characters and use letters, numbers, dots, underscores or hyphens.' });
-  const currentUser = req.user?.id ? await User.findById(req.user.id) : await User.findOne();
+  const currentUser = await User.findById(req.user.id);
   if (!currentUser) return res.status(404).json({ message: 'Account not found.' });
   const duplicate = await User.findOne({
     _id: { $ne: currentUser._id },
@@ -164,7 +164,7 @@ app.put('/api/auth/me', requireAuth, asyncRoute(async (req, res) => {
 app.patch('/api/auth/me/designation', requireAuth, asyncRoute(async (req, res) => {
   const designation = typeof req.body.designation === 'string' ? req.body.designation.trim() : '';
   if (!designation || designation.length > 40) return res.status(400).json({ message: 'Enter a designation with 1 to 40 characters.' });
-  const currentUser = req.user?.id ? await User.findById(req.user.id) : await User.findOne();
+  const currentUser = await User.findById(req.user.id);
   if (!currentUser) return res.status(404).json({ message: 'Account not found.' });
   const user = await User.findByIdAndUpdate(currentUser._id, { designation }, { new: true, runValidators: true }).select('-password');
   if (!user) return res.status(404).json({ message: 'Account not found.' });
@@ -313,7 +313,9 @@ app.use((err, _req, res, _next) => {
   return res.status(err.status || 500).json({ message: message || 'Unexpected server error. Check the API logs for details.' });
 });
 
-if (!jwtSecret) throw new Error('JWT_SECRET must be configured before starting the API.');
+if (!jwtSecret || Buffer.byteLength(jwtSecret, 'utf8') < 32 || /^your[_-]/i.test(jwtSecret)) {
+  throw new Error('JWT_SECRET must be a randomly generated value of at least 32 bytes; see README.md.');
+}
 mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/aam-bat-god-cafe')
   .then(async () => {
     const menuCollectionExists = await mongoose.connection.db
